@@ -1,6 +1,6 @@
 # AI 职引 · Web/App 版
 
-原微信小程序「AI 赋能职业发展和面试指导」的 Web 版,用 **Next.js 全栈 + localStorage + Vercel** 实现,可通过 WebView 封装成手机 App。
+原微信小程序「AI 赋能职业发展和面试指导」的 Web 版,用 **Next.js 全栈 + localStorage + 腾讯 EdgeOne Pages** 实现,可通过 WebView 封装成手机 App。
 
 ## 目录
 
@@ -50,7 +50,7 @@ npm run dev
 # 打开 http://localhost:3000
 ```
 
-## 部署到 Vercel
+## 部署到腾讯 EdgeOne Pages
 
 见 [docs/部署说明.md](docs/部署说明.md)。
 
