@@ -1,5 +1,7 @@
 'use client';
 
+import { Mic } from 'lucide-react';
+
 import { useState } from 'react';
 import { api, showToast } from '@/lib/api';
 import { getResume, addInterview } from '@/lib/store';
@@ -88,7 +90,7 @@ export default function InterviewPage() {
       <div className="page">
         <div className="page-title">模拟面试</div>
         <div className="card" style={{ textAlign: 'center', padding: '32px 16px' }}>
-          <div style={{ fontSize: 40 }}>🎤</div>
+          <Mic size={38} color="var(--primary)" aria-hidden="true" />
           <div className="subtitle" style={{ marginTop: 12 }}>
             AI 面试官将基于你的简历动态提问，共 {MAX_ROUNDS} 轮（一面专业深度 + 二面综合素质），结束后生成短板诊断报告
           </div>

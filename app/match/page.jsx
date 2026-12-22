@@ -1,8 +1,39 @@
 'use client';
 
+import { Upload, ArrowUpRight, MapPin, ChevronRight } from 'lucide-react';
+
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api, showToast } from '@/lib/api';
-import { listJobs, listSkills, getUser, exportResumeCollection } from '@/lib/store';
+import { pathKey, listTargets, listSkills, exportResumeCollection } from '@/lib/store';
+
+const pendingPaths = new Map();
+
+function loadPath(jobId, targets, enabled) {
+  const key = pathKey(jobId);
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved) && saved.length) return saved;
+  } catch {
+    console.warn("无法读取本地提升路径");
+  }
+  if (!enabled) return [];
+  if (!pendingPaths.has(key)) {
+    const request = api('match', { studentSkills: listSkills(), targets, jobId, genPath: true })
+      .then(({ path }) => {
+        if (!Array.isArray(path) || !path.length) return [];
+        try {
+          localStorage.setItem(key, JSON.stringify(path));
+        } catch {
+          showToast('浏览器存储空间不足，未能缓存提升路径');
+        }
+        return path;
+      })
+      .finally(() => pendingPaths.delete(key));
+    pendingPaths.set(key, request);
+  }
+  return pendingPaths.get(key);
+}
 
 export default function MatchPage() {
   const [loading, setLoading] = useState(true);
@@ -11,34 +42,41 @@ export default function MatchPage() {
   const [path, setPath] = useState([]);
   const [pathLoading, setPathLoading] = useState(false);
 
+  const [enabled, setEnabled] = useState(false);
+  const [targets, setTargets] = useState([]);
+  const [error, setError] = useState('');
+
   useEffect(() => {
-    run();
+    const saved = listTargets();
+    setTargets(saved);
+    const jobId = new URLSearchParams(window.location.search).get('job');
+    api('match', { studentSkills: listSkills(), targets: saved })
+      .then(res => {
+        setEnabled(res.canGeneratePath !== false);
+        setResults(res.results);
+        const added = res.results.find(job => job.jobId === jobId);
+        if (added) setSelected(added);
+      })
+      .catch(err => setError(err.message))
+      .finally(() => setLoading(false));
   }, []);
 
-  function run() {
-    setLoading(true);
-    const skills = listSkills();
-    const jobs = listJobs();
-    api('match', { studentSkills: skills, jobs })
-      .then((res) => setResults(res.results || []))
-      .catch((e) => showToast(e.message))
-      .finally(() => setLoading(false));
-  }
-
-  async function detail(job) {
-    setSelected(job);
+  useEffect(() => {
+    if (!selected) return;
+    let active = true;
+    const result = loadPath(selected.jobId, targets, enabled);
+    if (Array.isArray(result)) {
+      setPath(result);
+      setPathLoading(false);
+      return;
+    }
     setPath([]);
     setPathLoading(true);
-    try {
-      const skills = listSkills();
-      const res = await api('match', { studentSkills: skills, jobs: [job], genPath: true });
-      setPath(res.path || []);
-    } catch (e) {
-      showToast(e.message);
-    } finally {
-      setPathLoading(false);
-    }
-  }
+    result.then(steps => { if (active) setPath(steps); })
+      .catch(err => { if (active) showToast(err.message); })
+      .finally(() => { if (active) setPathLoading(false); });
+    return () => { active = false; };
+  }, [selected, targets, enabled]);
 
   function closeDetail() {
     setSelected(null);
@@ -69,54 +107,38 @@ export default function MatchPage() {
     showToast('已导出简历');
   }
 
-  if (loading) return <div className="page muted">匹配计算中...</div>;
-
-  if (results.length === 0) {
-    return (
-      <div className="page">
-        <div className="page-title">人岗匹配</div>
-        <div className="card" style={{ textAlign: 'center', padding: '32px 16px' }}>
-          <div style={{ fontSize: 40 }}>🤝</div>
-          <div className="subtitle" style={{ marginTop: 12 }}>
-            暂无岗位数据，请先在「岗位录入」添加岗位，并完成「技能自评」
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="page">
-      <div className="row-between">
-        <div className="page-title" style={{ margin: 0 }}>人岗匹配</div>
-        <button className="btn btn-ghost btn-sm" onClick={exportResume}>
-          导出简历
-        </button>
-      </div>
-
-      <div className="subtitle">按匹配度排序，点击查看差距分析</div>
-
-      {results.map((job) => (
-        <div key={job.jobId} className="card" onClick={() => detail(job)} style={{ cursor: 'pointer' }}>
-          <div className="row-between">
-            <div>
-              <div style={{ fontWeight: 700 }}>{job.title}</div>
-              <div className="muted" style={{ fontSize: 13 }}>{job.company}</div>
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: 22, fontWeight: 800, color: scoreColor(job.score) }}>{job.score}%</div>
-              <div className="muted" style={{ fontSize: 11 }}>匹配度</div>
-            </div>
-          </div>
-          <div style={{ marginTop: 8, fontSize: 13 }}>
-            <span className="skill-tag">已匹配 {job.matchedSkills.length}</span>
-            <span className="skill-tag" style={{ background: '#fff1f0', color: 'var(--danger)' }}>
-              待补齐 {job.gapSkills.length}
-            </span>
-          </div>
+    <div className="page matching">
+      <header className="row-between field">
+        <h1 className="page-title">人岗匹配</h1>
+        <Link className="btn btn-primary" href="/match/import"><Upload size={18}/>导入</Link>
+      </header>
+      <Link href="/profile" className="intent">
+        <div>
+          <span>我的求职意向</span>
+          <strong>{targets.length ? targets.map(item => item.title).join('、') : '设置意向，查看匹配度'}</strong>
         </div>
+        <ArrowUpRight size={21}/>
+      </Link>
+      <div className="row-between listing">
+        <h2>企业岗位 <span>{results.length}</span></h2>
+        <Link href="/skill">技能自评 <ChevronRight size={15}/></Link>
+      </div>
+      <p className="subtitle">{targets.length ? '按最佳意向匹配度排序，点击查看评分依据。' : '可先浏览招聘需求，填写求职意向后再排序。'}</p>
+      {loading && <p role="status">正在加载岗位…</p>}
+      {error && <p role="alert">{error}</p>}
+      {results.map(job => (
+        <button key={job.jobId} className="card vacancy" onClick={() => setSelected(job)}>
+          <span className="row-between">
+            <strong>{job.title}</strong>
+            {job.score !== null ? <strong className="score" style={{ color: scoreColor(job.score) }}>{job.score}%</strong> : <ChevronRight size={18}/>}
+          </span>
+          <span className="employer">{job.company}{job.demo && <small>示例</small>}</span>
+          <span className="location"><MapPin size={15}/>{job.city || '地点待定'}<b>{job.salary || '薪资面议'}</b></span>
+          <span className="skill-tags">{job.skills.map(skill => <span className="skill-tag" key={skill.name}>{skill.name}</span>)}</span>
+        </button>
       ))}
-
+      <button className="btn btn-ghost btn-block" onClick={exportResume}>导出我的简历</button>
       {selected && (
         <div className="modal-mask" onClick={closeDetail}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -128,9 +150,19 @@ export default function MatchPage() {
             </div>
             <div className="muted" style={{ fontSize: 13, marginBottom: 12 }}>{selected.company}</div>
 
+            <p className="field">{[selected.city, selected.salary].filter(Boolean).join(' · ')}</p>
+            <p className="field description">{selected.jd}</p>
+            {selected.parts ? <section className="breakdown field">
+              <strong>{selected.target} · 匹配度 {selected.score}%</strong>
+              {selected.parts.map(part => <div className="row-between" key={part.label}>
+                <span>{part.label}（权重 {part.weight}）</span><b>{part.value}%</b>
+              </div>)}
+              <p className="muted">岗位按名称相似度计算。城市、薪资范围和技能仅在双方均有可比较数据时计入，按实际权重折算。</p>
+            </section> : <Link href="/profile" className="btn btn-ghost field">填写意向后查看匹配度</Link>}
+            {selected.matchedSkills.length > 0 && <p className="field">已匹配技能 · {selected.matchedSkills.map(item => item.name).join('、')}</p>}
             {selected.gapSkills.length > 0 && (
               <div className="field">
-                <label className="field-label">待补齐技能</label>
+                <label className="field-label">尚未在自评中匹配的技能</label>
                 <div className="skill-tags">
                   {selected.gapSkills.map((s, i) => (
                     <span key={i} className="skill-tag" style={{ background: '#fff1f0', color: 'var(--danger)' }}>

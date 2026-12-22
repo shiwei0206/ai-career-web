@@ -1,8 +1,8 @@
-// 人岗匹配 + 差距提升路径（平移 cloudfunctions/match 的匹配算法与 genPath）
+import { demands } from '@/lib/community';
 import { callLLMJSON } from '@/lib/llm';
 
 // 加权匹配：学生技能 vs 岗位技能（按名称归一化后匹配，累加岗位侧权重）
-export function computeScore(studentSkills, jobSkills) {
+function computeScore(studentSkills, jobSkills) {
   if (!jobSkills || jobSkills.length === 0) return { score: 0, matched: [], gap: jobSkills || [] };
 
   const stu = new Set((studentSkills || []).map((s) => (s.name || '').trim().toLowerCase()));
@@ -26,6 +26,48 @@ export function computeScore(studentSkills, jobSkills) {
   return { score, matched, gap };
 }
 
+function occupation(title) {
+  return String(title).normalize('NFKC').toLowerCase()
+    .replace(/初级|高级|中级|资深|实习生?|工程师|开发人员|岗位|[\s·-]/g, '');
+}
+
+function similarity(left, right) {
+  const wanted = occupation(left);
+  const offered = occupation(right);
+  if (!wanted || !offered) return 0;
+  if (wanted === offered) return 100;
+  if (wanted.includes(offered) || offered.includes(wanted)) return 90;
+  const pairs = text => new Set(Array.from(text.slice(1), (_, index) => text.slice(index, index + 2)));
+  const first = pairs(wanted);
+  const second = pairs(offered);
+  const overlap = [...first].filter(pair => second.has(pair)).length;
+  return Math.round(200 * overlap / (first.size + second.size || 1));
+}
+
+function salaryRange(value) {
+  const match = String(value || '').normalize('NFKC').trim().match(/^(\d+(?:\.\d+)?)\s*k?\s*[-~–—至]\s*(\d+(?:\.\d+)?)\s*k$/i);
+  if (!match || Number(match[1]) > Number(match[2])) return null;
+  return [Number(match[1]), Number(match[2])];
+}
+
+function compare(target, job, skillScore) {
+  const parts = [{ label: '岗位名称', value: similarity(target.title, job.title), weight: 60 }];
+  if (target.city && target.city !== '不限' && job.city && job.city !== '不限') {
+    const city = text => text.trim().replace(/市$/, '');
+    parts.push({ label: '城市', value: city(target.city) === city(job.city) ? 100 : 0, weight: 10 });
+  }
+  const wanted = salaryRange(target.salary);
+  const offered = salaryRange(job.salary);
+  if (wanted && offered) {
+    const overlap = wanted[0] <= offered[1] && offered[0] <= wanted[1];
+    parts.push({ label: '薪资区间重叠', value: overlap ? 100 : 0, weight: 10 });
+  }
+  if (skillScore !== null) parts.push({ label: '技能覆盖', value: skillScore, weight: 20 });
+  const total = parts.reduce((sum, part) => sum + part.weight, 0);
+  const score = Math.round(parts.reduce((sum, part) => sum + part.weight * part.value, 0) / total);
+  return { score, parts, target: target.title };
+}
+
 export async function POST(req) {
   let body;
   try {
@@ -34,24 +76,23 @@ export async function POST(req) {
     return Response.json({ ok: false, msg: '请求格式错误' }, { status: 400 });
   }
 
-  const studentSkills = Array.isArray(body.studentSkills) ? body.studentSkills : [];
-  const jobs = Array.isArray(body.jobs) ? body.jobs : [];
-  const genPath = !!body.genPath;
-
-  // 计算每个岗位的匹配度
-  const results = jobs
-    .map((job) => {
-      const { score, matched, gap } = computeScore(studentSkills, job.skills || []);
+  const studentSkills = Array.isArray(body?.studentSkills) ? body.studentSkills.filter(item => typeof item?.name === 'string') : [];
+  const targets = Array.isArray(body?.targets) ? body.targets.filter(item =>
+    typeof item?.title === 'string' && item.title.trim() && (!item.city || typeof item.city === 'string')) : [];
+  const genPath = !!body?.genPath && !!process.env.DEEPSEEK_KEY;
+  const results = demands()
+    .filter(job => !body?.jobId || job._id === body.jobId)
+    .map(job => {
+      const { score, matched, gap } = computeScore(studentSkills, job.skills);
+      const skillScore = studentSkills.length && job.skills.length ? score : null;
+      const best = targets.map(target => compare(target, job, skillScore))
+        .sort((left, right) => right.score - left.score)[0];
       return {
-        jobId: job._id,
-        title: job.title,
-        company: job.company,
-        score,
-        matchedSkills: matched,
-        gapSkills: gap
+        ...job, jobId: job._id, score: null, ...best,
+        matchedSkills: matched, gapSkills: gap
       };
     })
-    .sort((a, b) => b.score - a.score);
+    .sort((left, right) => right.score - left.score);
 
   // 若请求生成差距分析路径
   let path = null;
@@ -76,5 +117,5 @@ export async function POST(req) {
     }
   }
 
-  return Response.json({ ok: true, results, path });
+  return Response.json({ ok: true, results, path, canGeneratePath: !!process.env.DEEPSEEK_KEY });
 }

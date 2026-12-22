@@ -1,19 +1,23 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Pencil } from 'lucide-react';
 import { listSkills, saveSkills } from '@/lib/store';
 import { showToast } from '@/lib/api';
 
-const LEVELS = [1, 2, 3, 4, 5];
-const LEVEL_LABELS = ['', '了解', '掌握', '熟练', '精通'];
+const levels = ['了解', '掌握', '熟练', '精通'];
 
 export default function SkillPage() {
   const [skills, setSkills] = useState([]);
   const [newSkill, setNewSkill] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(null);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
-    setSkills(listSkills());
+    const initial = listSkills();
+    setSaved(initial);
+    setSkills(initial);
+    setEditing(initial.length === 0);
   }, []);
 
   function add() {
@@ -36,11 +40,37 @@ export default function SkillPage() {
   }
 
   function save() {
-    setSaving(true);
-    saveSkills(skills);
-    setSaving(false);
-    showToast('已保存');
+    try {
+      const records = saveSkills(skills);
+      setSaved(records);
+      setSkills(records);
+      setNewSkill('');
+      setEditing(!records.length);
+      showToast('已保存');
+    } catch {
+      showToast('保存失败，请检查浏览器存储');
+    }
   }
+
+  if (!saved) return <div className="page muted">加载中…</div>;
+
+  if (!editing) return (
+    <div className="page">
+      <div className="row-between field">
+        <h1 className="page-title">技能自评</h1>
+        <button className="btn btn-ghost" onClick={() => setEditing(true)}><Pencil size={16}/>编辑技能</button>
+      </div>
+      {saved.map((skill, index) => (
+        <article className="card" key={index}>
+          <div className="row-between">
+            <strong>{skill.name}</strong>
+            <span className="skill-tag">{levels[skill.level - 1]}</span>
+          </div>
+          {skill.evidence && <p className="muted">{skill.evidence}</p>}
+        </article>
+      ))}
+    </div>
+  );
 
   return (
     <div className="page">
@@ -55,7 +85,7 @@ export default function SkillPage() {
             placeholder="输入技能，如：Python / 机器学习"
             onKeyDown={(e) => e.key === 'Enter' && add()}
           />
-          <button className="btn btn-primary" onClick={add}>
+          <button className="btn btn-primary" style={{ flexShrink: 0 }} onClick={add}>
             添加
           </button>
         </div>
@@ -76,15 +106,16 @@ export default function SkillPage() {
             </div>
             <div className="field">
               <label className="field-label">掌握程度</label>
-              <div className="chips">
-                {LEVELS.map((lv) => (
+              <div className="chips skill-levels">
+                {levels.map((label, index) => (
                   <button
-                    key={lv}
+                    key={label}
+                    aria-pressed={s.level === index + 1}
                     type="button"
-                    className={`chip${s.level === lv ? ' active' : ''}`}
-                    onClick={() => onLevel(idx, lv)}
+                    className={`chip${s.level === index + 1 ? ' active' : ''}`}
+                    onClick={() => onLevel(idx, index + 1)}
                   >
-                    {LEVEL_LABELS[lv]}
+                    {label}
                   </button>
                 ))}
               </div>
@@ -102,10 +133,15 @@ export default function SkillPage() {
         ))
       )}
 
-      {skills.length > 0 && (
-        <button className="btn btn-primary btn-block" onClick={save} disabled={saving}>
-          {saving ? '保存中...' : '保存技能'}
-        </button>
+      {(skills.length > 0 || saved.length > 0) && (
+        <div className="row">
+          {saved.length > 0 && <button className="btn btn-ghost" onClick={() => {
+            setSkills(saved);
+            setNewSkill('');
+            setEditing(false);
+          }}>取消</button>}
+          <button className="btn btn-primary grow" onClick={save}>保存技能</button>
+        </div>
       )}
     </div>
   );

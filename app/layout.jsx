@@ -1,3 +1,4 @@
+import { currentUser } from '@/lib/community';
 import './globals.css';
 import TabBar from '@/components/TabBar';
 
@@ -9,15 +10,14 @@ export const metadata = {
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: 'cover',
-  themeColor: '#2f6bff'
+  themeColor: '#f5f4fa'
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="zh-CN">
-      <body>
+      <body data-account={currentUser()?.id}>
         <main className="app-shell">{children}</main>
         <TabBar />
       </body>
